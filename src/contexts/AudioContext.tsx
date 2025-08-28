@@ -3,7 +3,12 @@ import { Platform, Alert } from 'react-native';
 import { Audio } from 'expo-av';
 import { Recording } from 'expo-av/build/Audio';
 import * as FileSystem from 'expo-file-system';
-import { insertRecording, getAllRecordings, deleteRecording, updateRecordingName } from '../services/database';
+import {
+  insertRecording,
+  getAllRecordings,
+  deleteRecording,
+  updateRecordingName,
+} from '../services/database';
 
 export interface RecordingData {
   id: string;
@@ -57,7 +62,6 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     initAudio();
     loadRecordings();
-    
     return () => {
       cleanupAudio();
     };
@@ -78,15 +82,9 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const cleanupAudio = async () => {
-    if (recordingTimer) {
-      clearInterval(recordingTimer);
-    }
-    if (recording) {
-      await recording.stopAndUnloadAsync();
-    }
-    if (sound) {
-      await sound.unloadAsync();
-    }
+    if (recordingTimer) clearInterval(recordingTimer);
+    if (recording) await recording.stopAndUnloadAsync();
+    if (sound) await sound.unloadAsync();
   };
 
   const loadRecordings = async () => {
@@ -100,23 +98,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const generateFileName = () => {
     const now = new Date();
-    const date = now.toLocaleDateString('en-US', {
-      month: 'short',
-      day: '2-digit',
-      year: 'numeric'
-    });
-    const time = now.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true
-    });
-    return `Recording ${date} at ${time}`;
+    return `Recording ${now.toLocaleDateString()} at ${now.toLocaleTimeString()}`;
   };
 
   const startTimer = () => {
     const timer = setInterval(() => {
-      setRecordingDuration(prev => prev + 1);
+      setRecordingDuration((prev) => prev + 1);
     }, 1000);
     setRecordingTimer(timer);
   };
@@ -128,29 +115,21 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  /** Recording Methods */
   const startRecording = async () => {
     try {
       if (Platform.OS === 'web') {
-        Alert.alert(
-          'Recording Not Available',
-          'Audio recording is not supported in web browsers. Please use the mobile app for recording functionality.',
-          [{ text: 'OK' }]
-        );
+        Alert.alert('Recording Not Available', 'Use the mobile app for recording.');
         return;
       }
-
       if (sound) {
         await sound.unloadAsync();
         setSound(null);
         setIsPlaying(false);
-        setCurrentPlayingId(null);
-        setCurrentPlayingRecording(null);
       }
-
       const { recording: newRecording } = await Audio.Recording.createAsync(
         Audio.RecordingOptionsPresets.HIGH_QUALITY
       );
-      
       setRecording(newRecording);
       setIsRecording(true);
       setIsPaused(false);
@@ -158,60 +137,51 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       startTimer();
     } catch (error) {
       console.error('Failed to start recording:', error);
-      Alert.alert('Error', 'Failed to start recording. Please check microphone permissions.');
     }
   };
 
   const pauseRecording = async () => {
-    if (!recording || !isRecording) return;
-
-    try {
-      await recording.pauseAsync();
-      setIsPaused(true);
-      stopTimer();
-    } catch (error) {
-      console.error('Failed to pause recording:', error);
+    if (recording && isRecording) {
+      try {
+        await recording.pauseAsync();
+        setIsPaused(true);
+        stopTimer();
+      } catch (e) {
+        console.error('Pause recording error:', e);
+      }
     }
   };
 
   const resumeRecording = async () => {
-    try {
-      if (isPaused && recording) {
+    if (recording && isPaused) {
+      try {
         await recording.startAsync();
         setIsPaused(false);
         startTimer();
+      } catch (e) {
+        console.error('Resume recording error:', e);
       }
-    } catch (error) {
-      console.error('Failed to resume recording:', error);
     }
   };
 
   const stopRecording = async () => {
     if (!recording) return;
-
     try {
       setIsRecording(false);
       setIsPaused(false);
       stopTimer();
-      
       await recording.stopAndUnloadAsync();
-      
       const uri = recording.getURI();
       if (uri) {
         const displayName = generateFileName();
         const filename = `${Date.now()}.m4a`;
-        const documentDirectory = FileSystem.documentDirectory;
-        const newUri = `${documentDirectory}${filename}`;
-        
-        await FileSystem.moveAsync({
-          from: uri,
-          to: newUri,
-        });
+        const newUri = `${FileSystem.documentDirectory}${filename}`;
+        await FileSystem.moveAsync({ from: uri, to: newUri });
 
         const status = await recording.getStatusAsync();
-        const duration = status.canRecord === false ? (status.durationMillis || 0) : 0;
+        const duration = status.durationMillis || 0;
 
-        const recordingData: RecordingData = {
+        const rec: RecordingData = {
           id: Date.now().toString(),
           filename,
           displayName,
@@ -219,48 +189,45 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           duration,
           createdAt: new Date().toISOString(),
         };
-
-        await insertRecording(recordingData);
+        await insertRecording(rec);
         await loadRecordings();
       }
-      
       setRecording(null);
       setRecordingDuration(0);
-    } catch (error) {
-      console.error('Failed to stop recording:', error);
+    } catch (e) {
+      console.error('Stop recording error:', e);
     }
   };
 
+  /** Playback Methods */
   const playRecording = async (recordingData: RecordingData) => {
     try {
       if (sound) {
         await sound.unloadAsync();
       }
-
       const { sound: newSound } = await Audio.Sound.createAsync(
         { uri: recordingData.uri },
-        { shouldPlay: true, progressUpdateIntervalMillis: 100 }
+        { shouldPlay: true, progressUpdateIntervalMillis: 250 }
       );
-      
       setSound(newSound);
       setIsPlaying(true);
+      setIsPaused(false);
       setCurrentPlayingId(recordingData.id);
       setCurrentPlayingRecording(recordingData);
-      setPlaybackDuration(recordingData.duration);
 
       newSound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded) {
-          setPlaybackPosition(status.positionMillis || 0);
-          if (status.didJustFinish) {
-            setIsPlaying(false);
-            setCurrentPlayingId(null);
-            setCurrentPlayingRecording(null);
-            setPlaybackPosition(0);
-          }
+        if (!status.isLoaded) return;
+        setPlaybackPosition(status.positionMillis || 0);
+        if (status.durationMillis) setPlaybackDuration(status.durationMillis);
+        if (status.didJustFinish) {
+          setIsPlaying(false);
+          setCurrentPlayingId(null);
+          setCurrentPlayingRecording(null);
+          setPlaybackPosition(0);
         }
       });
     } catch (error) {
-      console.error('Failed to play recording:', error);
+      console.error('Play recording error:', error);
     }
   };
 
@@ -268,6 +235,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (sound) {
       await sound.pauseAsync();
       setIsPlaying(false);
+      setIsPaused(true);
     }
   };
 
@@ -275,6 +243,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (sound) {
       await sound.playAsync();
       setIsPlaying(true);
+      setIsPaused(false);
     }
   };
 
@@ -282,6 +251,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (sound) {
       await sound.stopAsync();
       setIsPlaying(false);
+      setIsPaused(false);
       setCurrentPlayingId(null);
       setCurrentPlayingRecording(null);
       setPlaybackPosition(0);
@@ -295,20 +265,18 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  /** File Management */
   const deleteRecordingById = async (id: string) => {
     try {
-      const recording = recordings.find(r => r.id === id);
-      if (recording) {
-        await FileSystem.deleteAsync(recording.uri, { idempotent: true });
+      const rec = recordings.find((r) => r.id === id);
+      if (rec) {
+        await FileSystem.deleteAsync(rec.uri, { idempotent: true });
         await deleteRecording(id);
         await loadRecordings();
-
-        if (currentPlayingId === id) {
-          await stopPlayback();
-        }
+        if (currentPlayingId === id) await stopPlayback();
       }
-    } catch (error) {
-      console.error('Failed to delete recording:', error);
+    } catch (e) {
+      console.error('Delete recording error:', e);
     }
   };
 
@@ -316,18 +284,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await updateRecordingName(id, newName);
       await loadRecordings();
-      
-      // Update current playing recording if it's the one being renamed
-      if (currentPlayingRecording && currentPlayingRecording.id === id) {
+      if (currentPlayingRecording?.id === id) {
         setCurrentPlayingRecording({ ...currentPlayingRecording, displayName: newName });
       }
-    } catch (error) {
-      console.error('Failed to rename recording:', error);
+    } catch (e) {
+      console.error('Rename error:', e);
     }
-  };
-
-  const refreshRecordings = async () => {
-    await loadRecordings();
   };
 
   return (
@@ -353,7 +315,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         seekTo,
         deleteRecordingById,
         renameRecording,
-        refreshRecordings,
+        refreshRecordings: loadRecordings,
       }}
     >
       {children}
@@ -362,9 +324,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 };
 
 export const useAudio = () => {
-  const context = useContext(AudioContext);
-  if (!context) {
-    throw new Error('useAudio must be used within an AudioProvider');
-  }
-  return context;
+  const ctx = useContext(AudioContext);
+  if (!ctx) throw new Error('useAudio must be used within AudioProvider');
+  return ctx;
 };

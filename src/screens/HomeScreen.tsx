@@ -6,6 +6,7 @@ import {
   StyleSheet,
   SafeAreaView,
   Dimensions,
+  TouchableOpacity,
 } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAudio } from '../contexts/AudioContext';
@@ -30,7 +31,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
     currentPlayingRecording,
     isPlaying,
     recordingDuration,
-    formatDuration
+    formatDuration,
+    pauseRecording,
+    resumeRecording,
+    stopRecording,
+    cancelRecording,
   } = useAudio();
 
   const getGreeting = () => {
@@ -59,8 +64,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
   };
 
   const getStatusMessage = () => {
-    if (isRecording && isPaused) return 'Recording paused - tap Resume to continue';
-    if (isRecording) return `Recording in progress... ${formatDuration(recordingDuration)}`;
+    if (isRecording && isPaused) return 'Recording paused - Resume, Save or Cancel';
+    if (isRecording) return 'Recording in progress...';
     if (recordings.length === 0) return 'Ready to record your first audio';
     return 'Ready to record';
   };
@@ -132,12 +137,82 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
           {/* Recording Duration Display */}
           {isRecording && (
             <View style={styles.recordingInfo}>
+              {/* Recording Status Indicator */}
+              <View style={styles.recordingStatusIndicator}>
+                <View style={[styles.recordingDot, { backgroundColor: isPaused ? '#FF9800' : '#F44336' }]} />
+                <Text style={[styles.recordingStatusLabel, { color: theme.text }]}>
+                  {isPaused ? 'PAUSED' : 'LIVE RECORDING'}
+                </Text>
+              </View>
+              
+              {/* Correct Timer - Only One */}
               <Text style={[styles.recordingDurationText, { color: theme.primary }]}>
                 {formatDuration(recordingDuration)}
               </Text>
               <Text style={[styles.recordingStatusText, { color: theme.textSecondary }]}>
-                {isPaused ? 'Paused' : 'Recording...'}
+                {isPaused ? 'Recording Paused' : 'Recording...'}
               </Text>
+              
+              {/* Recording Controls */}
+              <View style={styles.recordingControls}>
+                {isPaused ? (
+                  // Paused state controls
+                  <>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: theme.primary + '20' }]}
+                      onPress={resumeRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: theme.primary }]}>
+                        Resume
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: '#4CAF50' + '20' }]}
+                      onPress={stopRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: '#4CAF50' }]}>
+                        Save
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: '#F44336' + '20' }]}
+                      onPress={cancelRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: '#F44336' }]}>
+                        Cancel
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  // Active recording controls
+                  <>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: theme.textSecondary + '20' }]}
+                      onPress={pauseRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: theme.textSecondary }]}>
+                        Pause
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: '#4CAF50' + '20' }]}
+                      onPress={stopRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: '#4CAF50' }]}>
+                        Save
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity 
+                      style={[styles.recordingControlButton, { backgroundColor: '#F44336' + '20' }]}
+                      onPress={cancelRecording}
+                    >
+                      <Text style={[styles.controlButtonText, { color: '#F44336' }]}>
+                        Cancel
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
             </View>
           )}
         </View>
@@ -243,18 +318,52 @@ const styles = StyleSheet.create({
   recordingInfo: {
     marginTop: 20,
     alignItems: 'center',
+    gap: 12,
+  },
+  recordingStatusIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+    marginBottom: 8,
+  },
+  recordingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  recordingStatusLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
   },
   recordingDurationText: {
-    fontSize: 24,
-    fontWeight: '700',
+    fontSize: 28,
+    fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   recordingStatusText: {
     fontSize: 14,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+    fontWeight: '500',
+  },
+  recordingControls: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 16,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
+  recordingControlButton: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+    minWidth: 80,
+    alignItems: 'center',
+  },
+  controlButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   listSection: {
     flex: 1,

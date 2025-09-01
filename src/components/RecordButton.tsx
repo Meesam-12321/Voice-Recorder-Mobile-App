@@ -14,7 +14,6 @@ const RecordButton: React.FC = () => {
   const { 
     isRecording, 
     isPaused, 
-    recordingDuration, 
     startRecording, 
     pauseRecording, 
     resumeRecording, 
@@ -49,17 +48,6 @@ const RecordButton: React.FC = () => {
     }
   }, [isRecording, isPaused, pulseAnim]);
 
-  const formatTime = (seconds: number) => {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-    
-    if (hours > 0) {
-      return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    }
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
   const getButtonColor = () => {
     if (isRecording && !isPaused) return theme.error;
     if (isPaused) return '#FF9500';
@@ -78,6 +66,12 @@ const RecordButton: React.FC = () => {
     return 'Record';
   };
 
+  const getStatusText = () => {
+    if (isPaused) return 'Recording Paused';
+    if (isRecording) return 'Recording in Progress';
+    return 'Ready to Record';
+  };
+
   const handleMainAction = () => {
     if (isPaused) {
       resumeRecording();
@@ -90,15 +84,12 @@ const RecordButton: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      {/* Recording Timer */}
+      {/* Status Indicator */}
       {(isRecording || isPaused) && (
-        <View style={styles.timerContainer}>
+        <View style={styles.statusContainer}>
           <View style={[styles.recordingDot, { backgroundColor: isPaused ? '#FF9500' : theme.error }]} />
-          <Text style={[styles.timer, { color: theme.text }]}>
-            {formatTime(recordingDuration)}
-          </Text>
-          <Text style={[styles.recordingStatus, { color: theme.textSecondary }]}>
-            {isPaused ? 'PAUSED' : 'RECORDING'}
+          <Text style={[styles.statusText, { color: theme.text }]}>
+            {getStatusText()}
           </Text>
         </View>
       )}
@@ -148,30 +139,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 20,
   },
-  timerContainer: {
+  statusContainer: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 25,
     paddingHorizontal: 20,
-    paddingVertical: 15,
+    paddingVertical: 12,
     borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
   recordingDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginBottom: 8,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 10,
   },
-  timer: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    fontVariant: ['tabular-nums'],
-    marginBottom: 4,
-  },
-  recordingStatus: {
-    fontSize: 12,
+  statusText: {
+    fontSize: 16,
     fontWeight: '600',
-    letterSpacing: 1,
   },
   recordButton: {
     width: 90,

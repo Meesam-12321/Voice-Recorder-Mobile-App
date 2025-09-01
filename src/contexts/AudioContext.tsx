@@ -1,7 +1,14 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Platform, Alert } from 'react-native';
-import { Audio } from 'expo-av';
-import { Recording } from 'expo-av/build/Audio';
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  RecordingPresets,
+  setAudioModeAsync,
+  AudioModule,
+} from 'expo-audio';
 import * as FileSystem from 'expo-file-system';
 import {
   insertRecording,
@@ -33,6 +40,7 @@ interface AudioContextType {
   pauseRecording: () => Promise<void>;
   resumeRecording: () => Promise<void>;
   stopRecording: () => Promise<void>;
+  cancelRecording: () => Promise<void>;
   playRecording: (recording: RecordingData) => Promise<void>;
   pausePlayback: () => Promise<void>;
   resumePlayback: () => Promise<void>;
@@ -41,50 +49,74 @@ interface AudioContextType {
   deleteRecordingById: (id: string) => Promise<void>;
   renameRecording: (id: string, newName: string) => Promise<void>;
   refreshRecordings: () => Promise<void>;
+  formatDuration: (ms: number) => string;
+  getRemainingTime: () => number;
 }
 
 const AudioContext = createContext<AudioContextType | undefined>(undefined);
 
 export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // State management
   const [recordings, setRecordings] = useState<RecordingData[]>([]);
-  const [recording, setRecording] = useState<Recording | null>(null);
-  const [sound, setSound] = useState<Audio.Sound | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [currentPlayingId, setCurrentPlayingId] = useState<string | null>(null);
   const [currentPlayingRecording, setCurrentPlayingRecording] = useState<RecordingData | null>(null);
-  const [playbackPosition, setPlaybackPosition] = useState(0);
-  const [playbackDuration, setPlaybackDuration] = useState(0);
-  const [recordingDuration, setRecordingDuration] = useState(0);
-  const [recordingTimer, setRecordingTimer] = useState<NodeJS.Timeout | null>(null);
+  const [isRecordingActive, setIsRecordingActive] = useState(false);
+  const [recordingStartTime, setRecordingStartTime] = useState<number>(0);
+
+  // Audio recorder setup
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+
+  // Audio player setup
+  const audioPlayer = useAudioPlayer();
+  const playerStatus = useAudioPlayerStatus(audioPlayer);
+
+  // Derived states
+  const isRecording = recorderState.isRecording;
+  const isPaused = !recorderState.isRecording && isRecordingActive && recorderState.canRecord;
+  const isPlaying = playerStatus.playing;
+  const playbackPosition = playerStatus.currentTime * 1000; // Convert to milliseconds
+  const playbackDuration = playerStatus.duration * 1000; // Convert to milliseconds
+  const recordingDuration = recorderState.durationMillis;
 
   useEffect(() => {
     initAudio();
     loadRecordings();
-    return () => {
-      cleanupAudio();
-    };
   }, []);
+
+  // Handle playback status changes
+  useEffect(() => {
+    if (playerStatus.playing === false && currentPlayingRecording) {
+      // Check if audio finished
+      const progress = playerStatus.currentTime / playerStatus.duration;
+      if (progress >= 0.99) {
+        // Audio finished
+        setCurrentPlayingId(null);
+        setCurrentPlayingRecording(null);
+      }
+    }
+  }, [playerStatus.playing, playerStatus.currentTime, playerStatus.duration, currentPlayingRecording]);
 
   const initAudio = async () => {
     try {
       if (Platform.OS !== 'web') {
-        await Audio.requestPermissionsAsync();
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: true,
-          playsInSilentModeIOS: true,
+        // Request permissions
+        const permissionStatus = await AudioModule.requestRecordingPermissionsAsync();
+        if (!permissionStatus.granted) {
+          Alert.alert('Permission Required', 'Microphone permission is required to record audio.');
+          return;
+        }
+
+        // Set audio mode
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
         });
       }
     } catch (error) {
       console.error('Failed to initialize audio:', error);
+      Alert.alert('Audio Error', 'Failed to initialize audio system.');
     }
-  };
-
-  const cleanupAudio = async () => {
-    if (recordingTimer) clearInterval(recordingTimer);
-    if (recording) await recording.stopAndUnloadAsync();
-    if (sound) await sound.unloadAsync();
   };
 
   const loadRecordings = async () => {
@@ -101,85 +133,86 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return `Recording ${now.toLocaleDateString()} at ${now.toLocaleTimeString()}`;
   };
 
-  const startTimer = () => {
-    const timer = setInterval(() => {
-      setRecordingDuration((prev) => prev + 1);
-    }, 1000);
-    setRecordingTimer(timer);
+  const formatDuration = (ms: number) => {
+    const totalSec = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSec / 3600);
+    const minutes = Math.floor((totalSec % 3600) / 60);
+    const seconds = totalSec % 60;
+    
+    if (hours > 0) {
+      return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
+    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
 
-  const stopTimer = () => {
-    if (recordingTimer) {
-      clearInterval(recordingTimer);
-      setRecordingTimer(null);
-    }
+  const getRemainingTime = () => {
+    return Math.max(0, playbackDuration - playbackPosition);
   };
 
   /** Recording Methods */
   const startRecording = async () => {
     try {
       if (Platform.OS === 'web') {
-        Alert.alert('Recording Not Available', 'Use the mobile app for recording.');
+        Alert.alert('Recording Not Available', 'Recording is not supported on web. Please use the mobile app.');
         return;
       }
-      if (sound) {
-        await sound.unloadAsync();
-        setSound(null);
-        setIsPlaying(false);
+
+      // Stop any current playback
+      if (currentPlayingRecording) {
+        audioPlayer.pause();
+        setCurrentPlayingId(null);
+        setCurrentPlayingRecording(null);
       }
-      const { recording: newRecording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-      setRecording(newRecording);
-      setIsRecording(true);
-      setIsPaused(false);
-      setRecordingDuration(0);
-      startTimer();
+
+      // Prepare and start recording
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setIsRecordingActive(true);
+      setRecordingStartTime(Date.now());
     } catch (error) {
       console.error('Failed to start recording:', error);
+      Alert.alert('Recording Error', 'Failed to start recording. Please try again.');
+      setIsRecordingActive(false);
     }
   };
 
   const pauseRecording = async () => {
-    if (recording && isRecording) {
-      try {
-        await recording.pauseAsync();
-        setIsPaused(true);
-        stopTimer();
-      } catch (e) {
-        console.error('Pause recording error:', e);
+    try {
+      if (recorderState.isRecording) {
+        audioRecorder.pause();
       }
+    } catch (error) {
+      console.error('Failed to pause recording:', error);
     }
   };
 
   const resumeRecording = async () => {
-    if (recording && isPaused) {
-      try {
-        await recording.startAsync();
-        setIsPaused(false);
-        startTimer();
-      } catch (e) {
-        console.error('Resume recording error:', e);
+    try {
+      if (!recorderState.isRecording && isRecordingActive) {
+        audioRecorder.record();
       }
+    } catch (error) {
+      console.error('Failed to resume recording:', error);
     }
   };
 
   const stopRecording = async () => {
-    if (!recording) return;
     try {
-      setIsRecording(false);
-      setIsPaused(false);
-      stopTimer();
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
+      if (!isRecordingActive) return;
+
+      await audioRecorder.stop();
+      setIsRecordingActive(false);
+
+      const uri = audioRecorder.uri;
       if (uri) {
         const displayName = generateFileName();
         const filename = `${Date.now()}.m4a`;
         const newUri = `${FileSystem.documentDirectory}${filename}`;
+        
+        // Move file to permanent location
         await FileSystem.moveAsync({ from: uri, to: newUri });
 
-        const status = await recording.getStatusAsync();
-        const duration = status.durationMillis || 0;
+        const duration = recorderState.durationMillis;
 
         const rec: RecordingData = {
           id: Date.now().toString(),
@@ -189,106 +222,140 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           duration,
           createdAt: new Date().toISOString(),
         };
+
         await insertRecording(rec);
         await loadRecordings();
+        
+        Alert.alert('Recording Saved', `"${displayName}" has been saved successfully.`);
       }
-      setRecording(null);
-      setRecordingDuration(0);
-    } catch (e) {
-      console.error('Stop recording error:', e);
+    } catch (error) {
+      console.error('Failed to stop recording:', error);
+      Alert.alert('Save Error', 'Failed to save recording. Please try again.');
+      setIsRecordingActive(false);
+    }
+  };
+
+  const cancelRecording = async () => {
+    try {
+      if (!isRecordingActive) return;
+
+      await audioRecorder.stop();
+      setIsRecordingActive(false);
+
+      // Delete the temporary file
+      const uri = audioRecorder.uri;
+      if (uri) {
+        try {
+          await FileSystem.deleteAsync(uri, { idempotent: true });
+        } catch (deleteError) {
+          console.warn('Could not delete temporary recording file:', deleteError);
+        }
+      }
+
+      Alert.alert('Recording Cancelled', 'The recording has been discarded.');
+    } catch (error) {
+      console.error('Failed to cancel recording:', error);
+      setIsRecordingActive(false);
     }
   };
 
   /** Playback Methods */
-  const playRecording = async (recordingData: RecordingData) => {
+  const playRecording = async (recording: RecordingData) => {
     try {
-      if (sound) {
-        await sound.unloadAsync();
+      // Stop any current recording
+      if (isRecordingActive) {
+        Alert.alert('Stop Recording', 'Please stop the current recording before playing audio.');
+        return;
       }
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        { uri: recordingData.uri },
-        { shouldPlay: true, progressUpdateIntervalMillis: 250 }
-      );
-      setSound(newSound);
-      setIsPlaying(true);
-      setIsPaused(false);
-      setCurrentPlayingId(recordingData.id);
-      setCurrentPlayingRecording(recordingData);
 
-      newSound.setOnPlaybackStatusUpdate((status) => {
-        if (!status.isLoaded) return;
-        setPlaybackPosition(status.positionMillis || 0);
-        if (status.durationMillis) setPlaybackDuration(status.durationMillis);
-        if (status.didJustFinish) {
-          setIsPlaying(false);
-          setCurrentPlayingId(null);
-          setCurrentPlayingRecording(null);
-          setPlaybackPosition(0);
-        }
-      });
+      // Set up new playback
+      audioPlayer.replace({ uri: recording.uri });
+      audioPlayer.play();
+      setCurrentPlayingId(recording.id);
+      setCurrentPlayingRecording(recording);
     } catch (error) {
-      console.error('Play recording error:', error);
+      console.error('Failed to play recording:', error);
+      Alert.alert('Playback Error', 'Failed to play recording. Please try again.');
     }
   };
 
   const pausePlayback = async () => {
-    if (sound) {
-      await sound.pauseAsync();
-      setIsPlaying(false);
-      setIsPaused(true);
+    try {
+      audioPlayer.pause();
+    } catch (error) {
+      console.error('Failed to pause playback:', error);
     }
   };
 
   const resumePlayback = async () => {
-    if (sound) {
-      await sound.playAsync();
-      setIsPlaying(true);
-      setIsPaused(false);
+    try {
+      audioPlayer.play();
+    } catch (error) {
+      console.error('Failed to resume playback:', error);
     }
   };
 
   const stopPlayback = async () => {
-    if (sound) {
-      await sound.stopAsync();
-      setIsPlaying(false);
-      setIsPaused(false);
+    try {
+      audioPlayer.pause();
+      audioPlayer.seekTo(0);
       setCurrentPlayingId(null);
       setCurrentPlayingRecording(null);
-      setPlaybackPosition(0);
+    } catch (error) {
+      console.error('Failed to stop playback:', error);
     }
   };
 
   const seekTo = async (position: number) => {
-    if (sound) {
-      await sound.setPositionAsync(position);
-      setPlaybackPosition(position);
+    try {
+      // Convert milliseconds to seconds
+      const positionInSeconds = position / 1000;
+      await audioPlayer.seekTo(positionInSeconds);
+    } catch (error) {
+      console.error('Failed to seek:', error);
     }
   };
 
   /** File Management */
   const deleteRecordingById = async (id: string) => {
     try {
-      const rec = recordings.find((r) => r.id === id);
-      if (rec) {
-        await FileSystem.deleteAsync(rec.uri, { idempotent: true });
-        await deleteRecording(id);
-        await loadRecordings();
-        if (currentPlayingId === id) await stopPlayback();
+      const recording = recordings.find((r) => r.id === id);
+      if (!recording) return;
+
+      // Stop playback if this recording is playing
+      if (currentPlayingId === id) {
+        await stopPlayback();
       }
-    } catch (e) {
-      console.error('Delete recording error:', e);
+
+      // Delete file and database entry
+      await FileSystem.deleteAsync(recording.uri, { idempotent: true });
+      await deleteRecording(id);
+      await loadRecordings();
+
+      Alert.alert('Recording Deleted', `"${recording.displayName}" has been deleted.`);
+    } catch (error) {
+      console.error('Failed to delete recording:', error);
+      Alert.alert('Delete Error', 'Failed to delete recording. Please try again.');
     }
   };
 
   const renameRecording = async (id: string, newName: string) => {
     try {
-      await updateRecordingName(id, newName);
+      await updateRecordingName(id, newName.trim());
       await loadRecordings();
+
+      // Update current playing recording if it's the one being renamed
       if (currentPlayingRecording?.id === id) {
-        setCurrentPlayingRecording({ ...currentPlayingRecording, displayName: newName });
+        setCurrentPlayingRecording({ 
+          ...currentPlayingRecording, 
+          displayName: newName.trim() 
+        });
       }
-    } catch (e) {
-      console.error('Rename error:', e);
+
+      Alert.alert('Recording Renamed', `Recording renamed to "${newName.trim()}"`);
+    } catch (error) {
+      console.error('Failed to rename recording:', error);
+      Alert.alert('Rename Error', 'Failed to rename recording. Please try again.');
     }
   };
 
@@ -308,6 +375,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pauseRecording,
         resumeRecording,
         stopRecording,
+        cancelRecording,
         playRecording,
         pausePlayback,
         resumePlayback,
@@ -316,6 +384,8 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteRecordingById,
         renameRecording,
         refreshRecordings: loadRecordings,
+        formatDuration,
+        getRemainingTime,
       }}
     >
       {children}

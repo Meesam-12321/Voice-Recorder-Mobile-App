@@ -29,12 +29,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
     isPaused, 
     currentPlayingRecording,
     isPlaying,
-    playbackPosition,
-    playbackDuration,
-    pausePlayback,
-    resumePlayback,
-    stopPlayback,
-    seekTo
+    recordingDuration,
+    formatDuration
   } = useAudio();
 
   const getGreeting = () => {
@@ -64,17 +60,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
 
   const getStatusMessage = () => {
     if (isRecording && isPaused) return 'Recording paused - tap Resume to continue';
-    if (isRecording) return 'Recording in progress...';
+    if (isRecording) return `Recording in progress... ${formatDuration(recordingDuration)}`;
     if (recordings.length === 0) return 'Ready to record your first audio';
     return 'Ready to record';
-  };
-
-  const handlePlayPause = () => {
-    if (isPlaying) {
-      pausePlayback();
-    } else {
-      resumePlayback();
-    }
   };
 
   return (
@@ -93,7 +81,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
       </View>
 
       {/* Stats Card */}
-      <View style={[styles.statsCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={[styles.statsCard, { 
+        backgroundColor: theme.surface, 
+        borderColor: theme.border,
+        shadowColor: theme.text,
+      }]}>
         <View style={styles.statsContent}>
           <Text style={[styles.statsTitle, { color: theme.text }]}>
             {getRecordingStats()}
@@ -119,17 +111,32 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: currentPlayingRecording ? 200 : 20 }
+          { paddingBottom: currentPlayingRecording ? 220 : 20 }
         ]}
       >
         {/* Recording Section */}
-        <View style={[styles.recordingSection, { backgroundColor: theme.surface }]}>
+        <View style={[styles.recordingSection, { 
+          backgroundColor: theme.surface,
+          shadowColor: theme.text,
+        }]}>
           <RecordButton />
           
           {!isRecording && recordings.length === 0 && (
             <View style={styles.welcomeMessage}>
               <Text style={[styles.welcomeText, { color: theme.textSecondary }]}>
                 Tap the microphone to start your first recording
+              </Text>
+            </View>
+          )}
+          
+          {/* Recording Duration Display */}
+          {isRecording && (
+            <View style={styles.recordingInfo}>
+              <Text style={[styles.recordingDurationText, { color: theme.primary }]}>
+                {formatDuration(recordingDuration)}
+              </Text>
+              <Text style={[styles.recordingStatusText, { color: theme.textSecondary }]}>
+                {isPaused ? 'Paused' : 'Recording...'}
               </Text>
             </View>
           )}
@@ -141,19 +148,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onToggleTheme, isDarkMode }) =>
         </View>
       </ScrollView>
 
-      {/* Audio Player */}
-      {currentPlayingRecording && (
-        <AudioPlayer
-          recording={currentPlayingRecording}
-          isPlaying={isPlaying}
-          currentPosition={playbackPosition}
-          duration={playbackDuration}
-          onPlay={resumePlayback}
-          onPause={pausePlayback}
-          onSeek={seekTo}
-          onClose={stopPlayback}
-        />
-      )}
+      {/* Audio Player - No props needed, gets everything from context */}
+      <AudioPlayer />
     </SafeAreaView>
   );
 };
@@ -186,11 +182,15 @@ const styles = StyleSheet.create({
   statsCard: {
     marginHorizontal: 20,
     marginBottom: 24,
-    padding: 16,
-    borderRadius: 16,
+    padding: 18,
+    borderRadius: 18,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 3,
   },
   statsContent: {
     flex: 1,
@@ -199,10 +199,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginBottom: 4,
+    lineHeight: 20,
   },
   statusMessage: {
     fontSize: 14,
     fontWeight: '500',
+    lineHeight: 18,
   },
   statsIcon: {
     marginLeft: 16,
@@ -219,19 +221,40 @@ const styles = StyleSheet.create({
   recordingSection: {
     marginHorizontal: 20,
     marginBottom: 24,
-    borderRadius: 20,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
+    borderRadius: 24,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
     alignItems: 'center',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 3,
   },
   welcomeMessage: {
-    marginTop: 16,
+    marginTop: 20,
     paddingHorizontal: 20,
   },
   welcomeText: {
     fontSize: 15,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 22,
+    fontWeight: '500',
+  },
+  recordingInfo: {
+    marginTop: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  recordingDurationText: {
+    fontSize: 24,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  recordingStatusText: {
+    fontSize: 14,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
   listSection: {
     flex: 1,
